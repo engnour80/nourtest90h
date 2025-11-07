@@ -1,0 +1,725 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>نظام حضور الموظفين — ملف واحد (إصدار محسّن)</title>
+
+  <!-- مكتبات خارجية: ZXing (ماسح QR) + QRCodeJS (مولّد QR) -->
+  <script defer src="https://unpkg.com/@zxing/browser@latest"></script>
+  <script defer src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+
+  <style>
+    :root{
+      --bg:#0b1220; --card:#111a2c; --muted:#8aa0bd; --text:#e5e7eb;
+      --primary:#4f46e5; --primary-2:#6366f1; --stroke:#1f2937; --ok:#10b981; --warn:#f59e0b; --err:#ef4444;
+      --radius:14px; --pad:14px; --font: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, "Noto Kufi Arabic", "Noto Sans Arabic", Tahoma, Arial, sans-serif;
+    }
+    *{box-sizing:border-box}
+    body{margin:0; font-family:var(--font); background:linear-gradient(180deg,#0a0f1e,#0b1220 40%,#0b1220); color:var(--text)}
+    .wrap{max-width:1200px; margin:24px auto; padding:0 16px}
+    h1{font-size:24px; margin:0 0 14px}
+    h3{margin:0 0 8px}
+    .tabs{display:flex; flex-wrap:wrap; gap:8px; margin-bottom:14px}
+    .tab-btn{background:#0f1729; border:1px solid var(--stroke); color:var(--text); padding:10px 14px; border-radius:12px; cursor:pointer}
+    .tab-btn.active{background:var(--primary); border-color:var(--primary)}
+    .card{background:var(--card); border:1px solid var(--stroke); border-radius:var(--radius); padding:var(--pad); margin-bottom:14px}
+    .grid{display:grid; gap:12px}
+    .g2{grid-template-columns:repeat(2, minmax(0,1fr))}
+    .g3{grid-template-columns:repeat(3, minmax(0,1fr))}
+    .g4{grid-template-columns:repeat(4, minmax(0,1fr))}
+    @media (max-width:900px){.g4{grid-template-columns:repeat(2, minmax(0,1fr))}.g3{grid-template-columns:repeat(2, minmax(0,1fr))}}
+    @media (max-width:640px){.g2,.g3,.g4{grid-template-columns:1fr}}
+    label{font-size:13px; color:var(--muted)}
+    input,select,textarea{width:100%; padding:10px 12px; border-radius:10px; border:1px solid var(--stroke); background:#0f1729; color:var(--text)}
+    .row{display:flex; gap:8px; flex-wrap:wrap; align-items:center}
+    .btn{padding:10px 14px; border-radius:12px; border:1px solid var(--stroke); background:#0f1729; color:var(--text); cursor:pointer}
+    .btn.primary{background:var(--primary); border-color:var(--primary)}
+    .btn.ok{background:var(--ok); border-color:var(--ok); color:#062216}
+    .btn.warn{background:var(--warn); border-color:var(--warn); color:#2b1a05}
+    .btn.err{background:var(--err); border-color:var(--err)}
+    .btn.ghost{background:transparent}
+    table{width:100%; border-collapse:collapse; border:1px solid var(--stroke)}
+    th,td{border-top:1px solid var(--stroke); border-left:1px solid var(--stroke); padding:8px 10px; font-size:14px}
+    th{background:#0f1729; color:#cbd5e1; position:sticky; top:0}
+    .pill{display:inline-block; padding:2px 8px; border-radius:999px; font-size:12px; border:1px solid var(--stroke); color:#dbeafe; background:#0c1a3a}
+    .hint{font-size:12px; color:var(--muted)}
+    .video-wrap{position:relative; background:#0f1729; border:1px dashed var(--stroke); border-radius:12px; padding:8px}
+    video{width:100%; border-radius:10px; background:#000}
+    .qr-box{display:flex; gap:12px; align-items:center; flex-wrap:wrap}
+    .qr-canvas{background:#fff; padding:8px; border-radius:12px}
+    .danger{color:#fecaca}
+    .success{color:#bbf7d0}
+    .mono{font-family: ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,"Liberation Mono","Courier New",monospace}
+    .sticky-actions{position:sticky; bottom:0; background:linear-gradient(180deg,transparent, rgba(15,23,41,0.9)); padding-top:8px}
+    .diag{font-size:12px; background:#0f1729; border-radius:10px; padding:8px; border:1px dashed var(--stroke)}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>نظام حضور الموظفين — نسخة محسّنة</h1>
+
+    <div class="tabs" id="tabs">
+      <button class="tab-btn active" data-tab="attendance">المسح والسجلات</button>
+      <button class="tab-btn" data-tab="employees">الموظفون</button>
+      <button class="tab-btn" data-tab="report">التقرير اليومي</button>
+      <button class="tab-btn" data-tab="settings">الإعدادات والنسخ الاحتياطي</button>
+    </div>
+
+    <!-- المسح والسجلات -->
+    <section class="card" id="tab-attendance">
+      <div class="grid g2">
+        <div>
+          <h3>مسح QR بالكاميرا</h3>
+          <div class="video-wrap">
+            <video id="preview" playsinline></video>
+          </div>
+          <div class="row" style="margin-top:8px">
+            <button id="startScan" class="btn primary">تشغيل الكاميرا</button>
+            <button id="stopScan" class="btn">إيقاف</button>
+            <select id="cameraSelect"></select>
+            <label class="btn ghost" style="cursor:pointer;margin-inline-start:auto">
+              مسح من صورة
+              <input id="qrImage" type="file" accept="image/*" hidden>
+            </label>
+          </div>
+          <details style="margin-top:8px">
+            <summary class="pill">لوحة التشخيص</summary>
+            <div id="diag" class="diag mono"></div>
+          </details>
+          <p class="hint">شغّلي الصفحة عبر <span class="pill">Live Server</span> أو <span class="pill">https://</span> حتى تُفعَّل الكاميرا.</p>
+        </div>
+
+        <div>
+          <h3>إدخال يدوي</h3>
+          <div class="grid">
+            <div>
+              <label>رمز الموظف (من الـ QR أو البطاقة)</label>
+              <input id="manualCode" placeholder="EMP-xxxxxx أو JSON مثل {&quot;code&quot;:&quot;EMP-xxxxxx&quot;}">
+            </div>
+            <div class="row">
+              <button id="manualCheck" class="btn ok">تسجيل دخول/خروج</button>
+              <span id="lastAction" class="hint"></span>
+            </div>
+          </div>
+
+          <div class="card" style="margin-top:12px">
+            <div class="row" style="justify-content:space-between">
+              <h3 style="margin:0">سجلات اليوم</h3>
+              <div class="row">
+                <input type="date" id="logsDate">
+                <button id="exportCSV" class="btn">تصدير CSV</button>
+              </div>
+            </div>
+            <div style="max-height:320px; overflow:auto; margin-top:8px">
+              <table id="logsTable">
+                <thead><tr><th>الوقت</th><th>الموظف</th><th>العملية</th><th>الطريقة</th></tr></thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+
+        </div>
+      </div>
+    </section>
+
+    <!-- الموظفون -->
+    <section class="card" id="tab-employees" hidden>
+      <div class="grid g3">
+        <div>
+          <h3>إضافة / تحديث موظف</h3>
+          <div class="grid">
+            <div><label>الاسم</label><input id="empName" placeholder="الاسم الكامل"></div>
+            <div><label>القسم</label><input id="empDept" placeholder="تقنية المعلومات"></div>
+            <div><label>الوظيفة</label><input id="empRole" placeholder="مبرمج / محاسب ..."></div>
+            <div><label>الهاتف</label><input id="empPhone" placeholder="+964..."></div>
+            <div><label>رمز الموظف (يُولّد تلقائياً إذا تُرك فارغاً)</label><input id="empCode" placeholder="EMP-xxxxx"></div>
+            <div class="row">
+              <button id="saveEmp" class="btn ok">حفظ</button>
+              <button id="resetEmp" class="btn">مسح الحقول</button>
+            </div>
+          </div>
+          <p class="hint">للتعديل: اضغطي اسم الموظف من الجدول، تِتملى الحقول تلقائياً.</p>
+        </div>
+
+        <div class="g2">
+          <div class="card">
+            <h3>قائمة الموظفين</h3>
+            <div class="row" style="margin-bottom:8px">
+              <input id="empSearch" placeholder="بحث بالاسم/القسم/الرمز">
+              <button id="exportEmpsJSON" class="btn">تصدير JSON</button>
+              <label class="btn ghost" style="cursor:pointer">
+                استيراد JSON
+                <input id="importEmpsJSON" type="file" accept="application/json" hidden>
+              </label>
+            </div>
+            <div style="max-height:360px; overflow:auto">
+              <table id="empsTable">
+                <thead><tr><th>#</th><th>الاسم</th><th>القسم</th><th>الوظيفة</th><th>الرمز</th><th>QR</th><th>حذف</th></tr></thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>توليد QR وتحميله PNG</h3>
+            <div class="row">
+              <select id="qrEmpSelect"></select>
+              <button id="genQR" class="btn primary">توليد</button>
+              <button id="downloadQR" class="btn">تحميل PNG</button>
+            </div>
+            <div class="qr-box" style="margin-top:10px">
+              <div id="qrPreview" class="qr-canvas"></div>
+              <div><div id="qrMeta" class="hint mono"></div></div>
+            </div>
+          </div>
+
+        </div>
+      </div>
+    </section>
+
+    <!-- التقرير اليومي -->
+    <section class="card" id="tab-report" hidden>
+      <div class="row" style="justify-content:space-between">
+        <h3 style="margin:0">تقرير اليوم</h3>
+        <div class="row">
+          <input type="date" id="reportDate">
+          <button id="refreshReport" class="btn">تحديث</button>
+        </div>
+      </div>
+      <p class="hint">التقرير يحسب: أول دخول، آخر خروج، مجموع الدقائق داخل الدوام، والتأخير حسب (بداية الدوام + دقائق السماح).</p>
+      <div style="max-height:420px; overflow:auto; margin-top:8px">
+        <table id="reportTable">
+          <thead><tr><th>#</th><th>الموظف</th><th>أول دخول</th><th>آخر خروج</th><th>مجموع الدقائق</th><th>التأخير</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <div class="sticky-actions">
+        <div class="row" style="justify-content:flex-end; gap:8px">
+          <button id="exportReportCSV" class="btn">تصدير التقرير CSV</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- الإعدادات والنسخ الاحتياطي -->
+    <section class="card" id="tab-settings" hidden>
+      <div class="grid g2">
+        <div class="card">
+          <h3>إعدادات وقت الدوام</h3>
+          <div class="grid g2">
+            <div><label>بداية الدوام</label><input id="startTime" type="time" value="08:00"></div>
+            <div><label>نهاية الدوام</label><input id="endTime" type="time" value="16:00"></div>
+            <div><label>دقائق السماح للتأخير</label><input id="graceMins" type="number" min="0" value="10"></div>
+            <div class="row"><button id="saveSettings" class="btn ok">حفظ الإعدادات</button></div>
+          </div>
+          <p class="hint">التأخير = (أول دخول) − (بداية الدوام + السماح). القيم السالبة تُعرض 0.</p>
+        </div>
+
+        <div class="card">
+          <h3>نسخة احتياطية شاملة</h3>
+          <div class="row">
+            <button id="exportBackup" class="btn">تصدير (JSON)</button>
+            <label class="btn ghost" style="cursor:pointer">
+              استيراد نسخة
+              <input id="importBackup" type="file" accept="application/json" hidden>
+            </label>
+          </div>
+          <p class="hint">يشمل: الموظفين + السجلات + الإعدادات.</p>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3 class="danger">حذف كل البيانات (محلياً)</h3>
+        <div class="row">
+          <button id="wipeAll" class="btn err">حذف نهائي</button>
+          <span class="hint">⚠️ من هذا المتصفح فقط (LocalStorage).</span>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script>
+  // ============= التخزين =============
+  const STORAGE_KEY = 'att_sys_v2';
+  const state = { employees: [], logs: [], settings: { start:'08:00', end:'16:00', grace:10 } };
+
+  function loadState(){
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if(!raw){ saveState(); return; }
+    try{
+      const parsed = JSON.parse(raw);
+      state.employees = parsed.employees || [];
+      state.logs = parsed.logs || [];
+      state.settings = parsed.settings || state.settings;
+    }catch(e){ console.warn('Bad storage, resetting'); saveState(); }
+  }
+  function saveState(){
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    refreshUI();
+  }
+
+  // ============= وقت/تاريخ =============
+  const pad = n=>String(n).padStart(2,'0');
+  function fmtDT(d){ return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`; }
+  function toDateInputValue(d){ return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`; }
+  function parseDateInput(s){ const [y,m,da]=s.split('-').map(Number); return new Date(y, m-1, da, 0,0,0,0); }
+  function dayBounds(dateStr){ const d0=parseDateInput(dateStr); const d1=new Date(d0); d1.setDate(d1.getDate()+1); return [d0.getTime(), d1.getTime()]; }
+
+  function pairSessions(entries){
+    const pairs=[]; let openIn=null;
+    for(const e of entries){
+      if(e.type==='in'){
+        if(openIn==null) openIn=e.when; else { pairs.push([openIn, e.when]); openIn=e.when; }
+      }else if(e.type==='out'){
+        if(openIn!=null){ pairs.push([openIn, e.when]); openIn=null; }
+      }
+    }
+    if(openIn!=null){ pairs.push([openIn, openIn]); }
+    return pairs;
+  }
+  function minutesBetween(pairs, from, to){
+    let mins=0;
+    for(const [a,b] of pairs){
+      const s=Math.max(a,from), e=Math.min(b,to);
+      if(e>s) mins += Math.round((e-s)/60000);
+    }
+    return mins;
+  }
+
+  // ============= تبويبات =============
+  const sections = {
+    attendance: document.getElementById('tab-attendance'),
+    employees: document.getElementById('tab-employees'),
+    report: document.getElementById('tab-report'),
+    settings: document.getElementById('tab-settings')
+  };
+  [...document.getElementById('tabs').querySelectorAll('.tab-btn')].forEach(b=>{
+    b.addEventListener('click',()=>{
+      [...document.querySelectorAll('.tab-btn')].forEach(x=>x.classList.remove('active'));
+      b.classList.add('active');
+      Object.values(sections).forEach(s=>s.hidden=true);
+      sections[b.dataset.tab].hidden=false;
+    });
+  });
+
+  // ============= موظفون =============
+  const empName = document.getElementById('empName');
+  const empDept = document.getElementById('empDept');
+  const empRole = document.getElementById('empRole');
+  const empPhone= document.getElementById('empPhone');
+  const empCode = document.getElementById('empCode');
+  const saveEmp = document.getElementById('saveEmp');
+  const resetEmp= document.getElementById('resetEmp');
+  const empsTable = document.getElementById('empsTable').querySelector('tbody');
+  const empSearch = document.getElementById('empSearch');
+  const exportEmpsJSON = document.getElementById('exportEmpsJSON');
+  const importEmpsJSON = document.getElementById('importEmpsJSON');
+  const qrEmpSelect = document.getElementById('qrEmpSelect');
+  const genQR = document.getElementById('genQR');
+  const downloadQR = document.getElementById('downloadQR');
+  const qrPreview = document.getElementById('qrPreview');
+  const qrMeta = document.getElementById('qrMeta');
+  let selectedEmpId = null;
+
+  function genCode(){ return 'EMP-' + Math.random().toString(16).slice(2,8); }
+
+  saveEmp.addEventListener('click', ()=>{
+    const name = empName.value.trim();
+    if(!name){ alert('ادخلي الاسم'); return; }
+    let code = empCode.value.trim();
+    if(!code) code = genCode();
+    const exists = state.employees.some(e=> e.code===code && e.id!==selectedEmpId);
+    if(exists){ alert('الرمز مستخدم. غيّريه.'); return; }
+
+    if(selectedEmpId){
+      const idx = state.employees.findIndex(e=>e.id===selectedEmpId);
+      if(idx>-1){
+        state.employees[idx] = {
+          ...state.employees[idx],
+          name, dept: empDept.value.trim(), role: empRole.value.trim(),
+          phone: empPhone.value.trim(), code
+        };
+      }
+    }else{
+      state.employees.push({
+        id: crypto.randomUUID(),
+        name, dept: empDept.value.trim(), role: empRole.value.trim(),
+        phone: empPhone.value.trim(), code
+      });
+    }
+    selectedEmpId=null; clearEmpForm(); saveState();
+  });
+  function clearEmpForm(){ empName.value=empDept.value=empRole.value=empPhone.value=empCode.value=''; }
+  resetEmp.addEventListener('click', ()=>{ selectedEmpId=null; clearEmpForm(); });
+
+  function renderEmployees(){
+    const q = empSearch.value.trim().toLowerCase();
+    empsTable.innerHTML='';
+    state.employees
+      .filter(e=>{
+        if(!q) return true;
+        return [e.name,e.dept,e.role,e.code].some(v=> (v||'').toLowerCase().includes(q));
+      })
+      .forEach((e,i)=>{
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+          <td>${i+1}</td>
+          <td><button class="btn ghost" data-edit="${e.id}">${e.name}</button></td>
+          <td>${e.dept||'-'}</td>
+          <td>${e.role||'-'}</td>
+          <td class="mono">${e.code}</td>
+          <td><button class="btn" data-qremp="${e.id}">QR</button></td>
+          <td><button class="btn err" data-del="${e.id}">حذف</button></td>
+        `;
+        empsTable.appendChild(tr);
+      });
+
+    empsTable.querySelectorAll('[data-edit]').forEach(btn=>{
+      btn.addEventListener('click', ()=>{
+        const emp = state.employees.find(x=>x.id===btn.dataset.edit);
+        if(!emp) return;
+        selectedEmpId = emp.id;
+        empName.value = emp.name || '';
+        empDept.value = emp.dept || '';
+        empRole.value = emp.role || '';
+        empPhone.value= emp.phone|| '';
+        empCode.value = emp.code || '';
+        window.scrollTo({top:0, behavior:'smooth'});
+      });
+    });
+    empsTable.querySelectorAll('[data-del]').forEach(btn=>{
+      btn.addEventListener('click', ()=>{
+        if(!confirm('حذف الموظف؟')) return;
+        state.employees = state.employees.filter(x=>x.id!==btn.dataset.del);
+        saveState();
+      });
+    });
+    empsTable.querySelectorAll('[data-qremp]').forEach(btn=>{
+      btn.addEventListener('click', ()=>{
+        const emp = state.employees.find(x=>x.id===btn.dataset.qremp);
+        if(!emp) return;
+        qrEmpSelect.value = emp.id;
+        makeQRPreviewFor(emp);
+      });
+    });
+
+    qrEmpSelect.innerHTML = state.employees.map(e=>`<option value="${e.id}">${e.name} — ${e.code}</option>`).join('');
+  }
+  empSearch.addEventListener('input', renderEmployees);
+
+  exportEmpsJSON.addEventListener('click', ()=>{
+    const blob = new Blob([JSON.stringify({employees:state.employees}, null, 2)], {type:'application/json'});
+    downloadBlob(blob, 'employees.json');
+  });
+  importEmpsJSON.addEventListener('change', async (e)=>{
+    const file = e.target.files[0]; if(!file) return;
+    try{
+      const obj = JSON.parse(await file.text());
+      if(Array.isArray(obj.employees)){ state.employees = obj.employees; saveState(); }
+      else alert('ملف غير صالح');
+    }catch(err){ alert('فشل قراءة الملف'); }
+    e.target.value='';
+  });
+
+  function makeQRPayload(emp){ return JSON.stringify({code: emp.code}); }
+  function makeQRPreviewFor(emp){
+    qrPreview.innerHTML='';
+    const payload = makeQRPayload(emp);
+    new QRCode(qrPreview, { text: payload, width:220, height:220, colorDark:"#000", colorLight:"#fff", correctLevel: QRCode.CorrectLevel.M });
+    qrMeta.textContent = `الموظف: ${emp.name}\nالرمز: ${emp.code}\nالمحتوى: ${payload}`;
+  }
+  genQR.addEventListener('click', ()=>{
+    const id = qrEmpSelect.value;
+    const emp = state.employees.find(e=>e.id===id);
+    if(!emp){ alert('اختاري موظف'); return; }
+    makeQRPreviewFor(emp);
+  });
+  downloadQR.addEventListener('click', ()=>{
+    const canvas = qrPreview.querySelector('canvas');
+    if(!canvas){ alert('ولّدي QR أولاً'); return; }
+    const a = document.createElement('a'); a.download='employee-qr.png'; a.href=canvas.toDataURL('image/png'); a.click();
+  });
+
+  // ============= المسح والسجلات =============
+  const startScanBtn = document.getElementById('startScan');
+  const stopScanBtn  = document.getElementById('stopScan');
+  const cameraSelect = document.getElementById('cameraSelect');
+  const logsTable = document.getElementById('logsTable').querySelector('tbody');
+  const logsDate = document.getElementById('logsDate');
+  const manualCode = document.getElementById('manualCode');
+  const manualCheck= document.getElementById('manualCheck');
+  const lastAction = document.getElementById('lastAction');
+  const qrImage = document.getElementById('qrImage');
+  const diag = document.getElementById('diag');
+
+  let codeReader = null;
+  let currentDeviceId = null;
+  let lastDecoded = ''; let lastDecodedAt = 0;
+
+  function isSecureOrigin(){
+    return location.protocol==='https:' || location.hostname==='localhost' || location.hostname==='127.0.0.1';
+  }
+  async function listCameras(){
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    const cams = devices.filter(d=>d.kind==='videoinput');
+    cameraSelect.innerHTML = cams.map(d=>`<option value="${d.deviceId}">${d.label||'كاميرا'}</option>`).join('');
+    if(cams.length && !currentDeviceId) currentDeviceId=cams[0].deviceId;
+    cameraSelect.value = currentDeviceId || '';
+    return cams;
+  }
+  cameraSelect.addEventListener('change', ()=>{
+    currentDeviceId = cameraSelect.value;
+    if(codeReader){ stopScan(); startScan(); }
+  });
+
+  function extractCode(txt){
+    try{ const j=JSON.parse(txt); if(j && j.code) return String(j.code); }catch(_){}
+    return txt.trim(); // نص خام مثل EMP-xxxxxx
+  }
+
+  async function startScan(){
+    try{
+      if(!isSecureOrigin()){
+        alert('لازم تشغّلي الصفحة عبر HTTPS أو localhost حتى تشتغل الكاميرا.');
+        return;
+      }
+      if(!codeReader){
+        codeReader = ZXingBrowser.BrowserQRCodeReader ? new ZXingBrowser.BrowserQRCodeReader() : new ZXingBrowser.BrowserMultiFormatReader();
+      }
+
+      // على الموبايل: جرّبي الخلفية أولاً
+      const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+      const preview = document.getElementById('preview');
+
+      if(isMobile && !currentDeviceId){
+        const tempStream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } },
+          audio: false
+        });
+        await listCameras();
+        tempStream.getTracks().forEach(t=>t.stop());
+      }else{
+        await listCameras();
+      }
+
+      await codeReader.decodeFromVideoDevice(currentDeviceId || undefined, preview, (result, err)=>{
+        if(result){
+          const code = extractCode(result.getText());
+          if(code){
+            const now=Date.now();
+            if(code!==lastDecoded || now-lastDecodedAt>1500){
+              handleScanCode(code, 'qr');
+              lastDecoded=code; lastDecodedAt=now;
+            }
+          }
+        }
+      });
+
+      renderDiag();
+    }catch(e){
+      alert('تعذّر تشغيل الكاميرا. افتحي عبر Live Server/HTTPS ومنحي إذن الكاميرا ثم اختاري جهازاً من القائمة.');
+      console.error(e);
+      renderDiag(String(e));
+    }
+  }
+  function stopScan(){ if(codeReader){ codeReader.reset(); } }
+
+  startScanBtn.addEventListener('click', startScan);
+  stopScanBtn.addEventListener('click', stopScan);
+
+  manualCheck.addEventListener('click', ()=>{
+    const raw = manualCode.value.trim(); if(!raw){ alert('ادخلي الرمز'); return; }
+    const code = extractCode(raw); handleScanCode(code, 'manual'); manualCode.value='';
+  });
+
+  qrImage.addEventListener('change', async (e)=>{
+    const file = e.target.files[0]; if(!file) return;
+    const url = URL.createObjectURL(file);
+    try{
+      const result = await (codeReader?.decodeFromImageUrl ? codeReader.decodeFromImageUrl(url) : null);
+      const txt = result?.text || '';
+      const code = extractCode(txt);
+      if(code) handleScanCode(code, 'qr');
+      else alert('ما قدرنا نقرأ الكود من الصورة');
+    }catch(err){ console.warn(err); alert('ما قدرنا نقرأ الكود من الصورة'); }
+    URL.revokeObjectURL(url);
+    e.target.value='';
+  });
+
+  function renderDiag(extra=''){
+    (async ()=>{
+      const perm = await navigator.permissions?.query?.({name:'camera'}).catch(()=>null);
+      const devices = await navigator.mediaDevices.enumerateDevices().catch(()=>[]);
+      const cams = devices.filter(d=>d.kind==='videoinput');
+      diag.textContent =
+`secureOrigin: ${isSecureOrigin()}
+permission(camera): ${perm ? perm.state : 'unknown'}
+devices(video): ${cams.length}
+currentDeviceId: ${currentDeviceId||'-'}
+error: ${extra||'-'}`;
+    })();
+  }
+
+  function handleScanCode(code, mode){
+    // تطبيع بسيط للرمز
+    if(!code || !/^\s*\{/.test(code)){
+      code = String(code).trim();
+    }
+    const emp = state.employees.find(e=>e.code===code);
+    if(!emp){ lastAction.textContent='لا يوجد موظف بهذا الرمز'; lastAction.className='hint danger'; return; }
+
+    const today = toDateInputValue(new Date());
+    const [from,to] = dayBounds(today);
+    const todays = state.logs.filter(l=> l.empCode===code && l.when>=from && l.when<to).sort((a,b)=>a.when-b.when);
+    const last = todays[todays.length-1];
+    const nextType = (last && last.type==='in') ? 'out' : 'in';
+    const entry = { id: crypto.randomUUID(), empCode: code, when: Date.now(), type: nextType, mode };
+    state.logs.push(entry); saveState();
+
+    lastAction.textContent = `${emp.name}: تم تسجيل ${nextType==='in'?'دخول':'خروج'} — ${fmtDT(new Date(entry.when))}`;
+    lastAction.className='hint success';
+  }
+
+  function renderLogs(){
+    const d = logsDate.value;
+    const [from,to] = dayBounds(d);
+    const rows = state.logs
+      .filter(l=> l.when>=from && l.when<to)
+      .sort((a,b)=>a.when-b.when)
+      .map(l=>{
+        const emp = state.employees.find(e=>e.code===l.empCode);
+        return `<tr>
+          <td>${fmtDT(new Date(l.when))}</td>
+          <td>${emp?emp.name:'-'}</td>
+          <td>${l.type==='in'?'دخول':'خروج'}</td>
+          <td><span class="pill">${l.mode==='qr'?'QR':'يدوي'}</span></td>
+        </tr>`;
+      }).join('');
+    logsTable.innerHTML = rows || `<tr><td colspan="4" class="hint">لا سجلات لهذا اليوم</td></tr>`;
+  }
+  document.getElementById('exportCSV').addEventListener('click', ()=>{
+    const d = logsDate.value; const [from,to] = dayBounds(d);
+    const lines = [['datetime','employee','code','type','mode']];
+    state.logs.filter(l=>l.when>=from && l.when<to).sort((a,b)=>a.when-b.when).forEach(l=>{
+      const emp = state.employees.find(e=>e.code===l.empCode);
+      lines.push([fmtDT(new Date(l.when)), emp?emp.name:'-', l.empCode, l.type, l.mode]);
+    });
+    const csv = lines.map(r=>r.map(x=>`"${String(x).replace(/"/g,'""')}"`).join(',')).join('\n');
+    downloadBlob(new Blob([csv], {type:'text/csv;charset=utf-8'}), `logs-${d}.csv`);
+  });
+
+  // ============= التقرير اليومي =============
+  const reportDate = document.getElementById('reportDate');
+  const reportTable = document.getElementById('reportTable').querySelector('tbody');
+  document.getElementById('refreshReport').addEventListener('click', renderReport);
+  document.getElementById('exportReportCSV').addEventListener('click', ()=>{
+    const d = reportDate.value;
+    const lines = [['#','employee','first_in','last_out','total_minutes','delay_minutes']];
+    [...reportTable.querySelectorAll('tr')].forEach(tr=>{
+      const tds = [...tr.querySelectorAll('td')].map(td=>td.textContent.trim());
+      if(tds.length===6) lines.push(tds);
+    });
+    const csv = lines.map(r=>r.map(x=>`"${String(x).replace(/"/g,'""')}"`).join(',')).join('\n');
+    downloadBlob(new Blob([csv], {type:'text/csv;charset=utf-8'}), `report-${d}.csv`);
+  });
+
+  function renderReport(){
+    const d = reportDate.value; const [from,to] = dayBounds(d);
+    const startParts = (state.settings.start||'08:00').split(':').map(Number);
+    const startBound = new Date(parseDateInput(d)); startBound.setHours(startParts[0], startParts[1]||0, 0, 0);
+    const graceMs = (Number(state.settings.grace)||0)*60000;
+
+    const rows=[];
+    state.employees.forEach((emp, idx)=>{
+      const entries = state.logs.filter(l=> l.empCode===emp.code && l.when>=from && l.when<to).sort((a,b)=>a.when-b.when);
+      const firstIn = entries.find(e=>e.type==='in');
+      const lastOut = [...entries].reverse().find(e=>e.type==='out');
+      const pairs = pairSessions(entries);
+      const totalMins = minutesBetween(pairs, from, to);
+
+      let delay = 0;
+      if(firstIn){
+        const allowed = startBound.getTime()+graceMs;
+        delay = Math.max(0, Math.round((firstIn.when - allowed)/60000));
+      }
+      rows.push(`
+        <tr>
+          <td>${idx+1}</td>
+          <td>${emp.name}</td>
+          <td>${firstIn? fmtDT(new Date(firstIn.when)) : '-'}</td>
+          <td>${lastOut? fmtDT(new Date(lastOut.when)) : '-'}</td>
+          <td>${totalMins}</td>
+          <td>${delay}</td>
+        </tr>
+      `);
+    });
+    reportTable.innerHTML = rows.join('') || `<tr><td colspan="6" class="hint">لا بيانات</td></tr>`;
+  }
+
+  // ============= الإعدادات والنسخة الاحتياطية =============
+  const startTime = document.getElementById('startTime');
+  const endTime   = document.getElementById('endTime');
+  const graceMins = document.getElementById('graceMins');
+  document.getElementById('saveSettings').addEventListener('click', ()=>{
+    state.settings.start = startTime.value || '08:00';
+    state.settings.end   = endTime.value   || '16:00';
+    state.settings.grace = Number(graceMins.value)||0;
+    saveState(); alert('تم حفظ الإعدادات');
+  });
+
+  document.getElementById('exportBackup').addEventListener('click', ()=>{
+    downloadBlob(new Blob([JSON.stringify(state, null, 2)], {type:'application/json'}), 'backup.json');
+  });
+  document.getElementById('importBackup').addEventListener('change', async (e)=>{
+    const file = e.target.files[0]; if(!file) return;
+    try{
+      const obj = JSON.parse(await file.text());
+      if(obj.employees && obj.logs && obj.settings){
+        state.employees = obj.employees; state.logs = obj.logs; state.settings = obj.settings;
+        saveState(); alert('تم الاستيراد');
+      }else alert('نسخة غير صالحة');
+    }catch(err){ alert('تعذر قراءة الملف'); }
+    e.target.value='';
+  });
+
+  document.getElementById('wipeAll').addEventListener('click', ()=>{
+    if(!confirm('سيتم حذف كل البيانات من هذا المتصفح. متأكدة؟')) return;
+    localStorage.removeItem(STORAGE_KEY); loadState(); saveState();
+  });
+
+  // ============= مساعدات =============
+  function downloadBlob(blob, filename){
+    const url = URL.createObjectURL(blob); const a = document.createElement('a');
+    a.href=url; a.download=filename; a.click(); setTimeout(()=>URL.revokeObjectURL(url), 500);
+  }
+  function refreshUI(){
+    renderEmployees();
+    const todayStr = toDateInputValue(new Date());
+    if(!logsDate.value) logsDate.value = todayStr;
+    if(!reportDate.value) reportDate.value = todayStr;
+    renderLogs(); renderReport(); loadSettingsIntoForm(); renderDiag();
+  }
+  function loadSettingsIntoForm(){
+    startTime.value = state.settings.start || '08:00';
+    endTime.value   = state.settings.end   || '16:00';
+    graceMins.value = state.settings.grace ?? 10;
+  }
+
+  // ============= إقلاع =============
+  loadState();
+  document.addEventListener('DOMContentLoaded', ()=>{
+    if(state.employees.length===0){
+      state.employees = [
+        {id:crypto.randomUUID(), name:'نور علي', dept:'تقنية معلومات', role:'مبرمجة', phone:'+9647...', code: genCode()},
+        {id:crypto.randomUUID(), name:'زهراء ح.', dept:'المحاسبة', role:'محاسِبة', phone:'+9647...', code: genCode()},
+      ];
+      saveState();
+    }
+    refreshUI();
+  });
+
+  document.getElementById('logsDate').addEventListener('change', renderLogs);
+  document.getElementById('reportDate').addEventListener('change', renderReport);
+  </script>
+</body>
+</html>
